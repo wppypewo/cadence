@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { simulate, solveDailyNew, ratingDistribution } from '../engine/forecast.mjs';
 import { createScheduler } from '../engine/fsrs.mjs';
-import { readCheck } from '../engine/lexicon.mjs';
+import { readingCandidates, readCheck } from '../engine/lexicon.mjs';
 import { restRequest, CloudError } from './supabase.mjs';
 import { readSettings, recordReview } from './data.mjs';
 import { summarizePractice } from './practice.mjs';
@@ -15,108 +15,40 @@ const LEVELS = ['A2', 'B1', 'B2'];
 const DEFAULT_SECONDS = 8;
 const OUTLOOK_WINDOW = 7;
 
-export async function cloudStats(config, auth, query, fetchImpl = fetch) {
+export function cloudStats(config, auth, query, fetchImpl = fetch) {
+  return cloudProgress(config, auth, query, fetchImpl, { includeJournal: true });
+}
+
+/** AI 會讀同一份統計，但不需要複習紀錄的檔案大小。 */
+export async function cloudProgress(config, auth, query, fetchImpl = fetch, { includeJournal = false } = {}) {
   const days = clampInt(query?.days, 7, 365, 120);
   const upcomingDays = clampInt(query?.upcoming, 7, 180, 30);
   const weakestLimit = clampInt(query?.weakest, 1, 100, 24);
   const scope = parseScope(query);
-  const [cards, states, reviewRows, attempts, dashboard] = await Promise.all([
-    readAll(config, auth, 'cards?select=id,kind,level&order=id.asc', fetchImpl),
-    readAll(config, auth, 'card_states?select=card_id,stability,difficulty,due,last_review,reps,lapses&order=card_id.asc', fetchImpl),
-    readReviews(config, auth, fetchImpl),
+  const now = new Date();
+  const today = taipeiDay(now);
+  const [progress, attempts, reviewPayloads] = await Promise.all([
+    rpc(config, auth, 'cadence_progress', {
+      p_kinds: scope.kinds,
+      p_levels: scope.levels,
+      p_today: today,
+      p_from: taipeiDay(new Date(now.getTime() - (days - 1) * DAY_MS)),
+      p_due_before: dueBefore(today),
+      p_upcoming_until: new Date(now.getTime() + upcomingDays * DAY_MS).toISOString(),
+      p_weakest_limit: weakestLimit,
+    }, fetchImpl),
     readPayloads(config, auth, 'practice_events', 'at.desc,event_id.asc', fetchImpl),
-    rpc(config, auth, 'cadence_dashboard', { p_today: taipeiDay(), p_due_before: dueBefore(taipeiDay()) }, fetchImpl),
+    // 備份大小的口徑是 JSON.stringify 後的 UTF-8 位元組數，和 jsonb::text 不同。
+    includeJournal ? readPayloads(config, auth, 'review_events', 'at.asc,event_id.asc', fetchImpl) : null,
   ]);
-  const stateById = new Map(states.map((state) => [state.card_id, state]));
-  const scopedCards = applyScope(cards, stateById, scope);
-  const ids = new Set(scopedCards.map((card) => card.id));
-  const reviews = effectiveReviews(reviewRows).filter((row) => row.card_id && ids.has(row.card_id));
-  const today = taipeiDay();
-  const tomorrow = Date.parse(dueBefore(today));
-  const scopedStates = scopedCards.map((card) => stateById.get(card.id)).filter(Boolean);
-  const summary = {
-    totalCards: scopedCards.length,
-    seenCards: scopedStates.length,
-    matureCards: scopedStates.filter((state) => state.stability >= 21).length,
-    dueNow: scopedStates.filter((state) => Date.parse(state.due) < tomorrow).length,
-    newCount: scopedCards.length - scopedStates.length,
-    newCards: scopedCards.length - scopedStates.length,
-    todayReviews: reviews.filter((row) => row.study_day === today).length,
-    todayCorrect: reviews.filter((row) => row.study_day === today && row.correct === true).length,
-    totalReviews: reviews.length,
-    streakDays: dashboard.streakDays,
-  };
-
-  const byKind = [...new Set(scopedCards.map((card) => card.kind))].sort().map((kind) => {
-    const list = scopedCards.filter((card) => card.kind === kind);
-    const withState = list.map((card) => stateById.get(card.id)).filter(Boolean);
-    return {
-      kind,
-      total: list.length,
-      seen: withState.length,
-      mature: withState.filter((state) => state.stability >= 21).length,
-      due: withState.filter((state) => Date.parse(state.due) < tomorrow).length,
-      fresh: list.length - withState.length,
-    };
-  });
-
-  const fromDay = taipeiDay(new Date(Date.now() - (days - 1) * DAY_MS));
-  const dailyMap = new Map();
-  for (const row of reviews) {
-    if (row.study_day < fromDay) continue;
-    const value = dailyMap.get(row.study_day) ?? { day: row.study_day, count: 0, correct: 0 };
-    value.count += 1;
-    if (row.correct === true) value.correct += 1;
-    dailyMap.set(row.study_day, value);
-  }
-  const daily = [...dailyMap.values()].sort((a, b) => a.day.localeCompare(b.day));
-
-  const until = Date.now() + upcomingDays * DAY_MS;
-  let backlog = 0;
-  const dueBuckets = new Map();
-  for (const state of scopedStates) {
-    const at = Date.parse(state.due);
-    if (at > until) continue;
-    const day = taipeiDay(new Date(at));
-    if (day <= today) backlog += 1;
-    else dueBuckets.set(day, (dueBuckets.get(day) ?? 0) + 1);
-  }
-  const upcoming = {
-    backlog,
-    days: [...dueBuckets].sort(([a], [b]) => a.localeCompare(b)).map(([day, count]) => ({ day, count })),
-  };
-
-  const weakStates = scopedStates.filter((state) => state.lapses > 0)
-    .sort((a, b) => b.lapses - a.lapses || Date.parse(b.last_review) - Date.parse(a.last_review))
-    .slice(0, weakestLimit);
-  const weakCards = await Promise.all(weakStates.map((state) => readCardPayload(config, auth, state.card_id, fetchImpl)));
-  const latestByCard = new Map();
-  for (const row of reviews) latestByCard.set(row.card_id, row);
-  const weakest = weakStates.map((state, index) => ({
-    lapses: state.lapses,
-    lastReason: latestByCard.get(state.card_id)?.reason ?? null,
-    card: keepWeakAnswer(weakCards[index]),
-  }));
-
-  const reasons = new Map();
-  for (const row of reviews) {
-    if (row.correct !== false || !row.reason) continue;
-    reasons.set(row.reason, (reasons.get(row.reason) ?? 0) + 1);
-  }
-  const errorProfile = [...reasons].map(([reason, count]) => ({ reason, count }))
-    .sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason));
-
   return {
+    ...progress,
     scope: { ...scope, active: true },
     periodDays: days,
-    summary,
-    byKind,
-    daily,
-    upcoming,
-    weakest,
-    errorProfile,
-    journal: journalInfo(reviewRows.map((row) => row.payload)),
-    practice: summarizePractice(attempts, days),
+    weakest: progress.weakest.map((entry) => ({ ...entry, card: keepWeakAnswer(entry.card) })),
+    errorProfile: progress.errorProfile.sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason)),
+    ...(reviewPayloads ? { journal: journalInfo(reviewPayloads) } : {}),
+    practice: summarizePractice(attempts, days, now),
     attemptsJournal: journalInfo(attempts),
   };
 }
@@ -208,41 +140,29 @@ export async function cloudOutlook(config, auth, fetchImpl = fetch) {
 }
 
 export async function cloudSentence(config, auth, query, fetchImpl = fetch) {
-  const [sentenceCards, vocabCards, states] = await Promise.all([
-    readAll(config, auth, 'cards?kind=in.(pick,rw)&select=id,kind,payload&order=id.asc', fetchImpl),
-    readAll(config, auth, 'cards?kind=eq.vocab-recall&select=id,headword&order=id.asc', fetchImpl),
-    readAll(config, auth, 'card_states?select=card_id,stability&order=card_id.asc', fetchImpl),
-  ]);
-  const stateById = new Map(states.map((row) => [row.card_id, row]));
-  const pool = [];
-  for (const row of sentenceCards) {
-    const card = row.payload;
-    if (row.kind === 'pick' && card.front?.prompt) {
-      pool.push({ id: row.id, kind: row.kind, text: card.front.prompt, src: card.front.src ?? null });
-    } else if (row.kind === 'rw' && stateById.has(row.id) && card.answer) {
-      pool.push({ id: row.id, kind: row.kind, text: card.answer, src: card.front?.src ?? null });
-    }
-  }
-  if (!pool.length) return { total: 0, sentence: null };
   const seed = [...taipeiDay()].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) % 100_003, 7);
   const wanted = query?.i === undefined ? seed : Number.parseInt(query.i, 10);
-  if (!Number.isInteger(wanted)) throw new CloudError(400, 'i 需要是整數');
-  const index = ((wanted % pool.length) + pool.length) % pool.length;
-  const picked = pool[index];
-  const words = new Set(vocabCards.map((row) => String(row.headword ?? '').toLowerCase()).filter(Boolean));
-  const best = new Map();
-  for (const row of vocabCards) {
-    const stability = stateById.get(row.id)?.stability;
-    // 上面建 words 時已經處理過 headword 為 null 的列，這裡也要，否則一張缺 headword 的卡就讓整頁 500
-    const word = String(row.headword ?? '').toLowerCase();
-    if (stability !== undefined && word) best.set(word, Math.max(best.get(word) ?? 0, stability));
+  const { total, index, sentence } = await rpc(config, auth, 'cadence_sentence_pick', {
+    p_index: Number.isInteger(wanted) ? BigInt(wanted).toString() : null,
+  }, fetchImpl);
+  if (!total) return { total: 0, sentence: null };
+  if (!sentence) throw new CloudError(400, 'i 需要是整數');
+
+  const candidates = readingCandidates(sentence.text);
+  const rows = candidates.length
+    ? await rpc(config, auth, 'cadence_sentence_words', { p_words: candidates }, fetchImpl) : [];
+  const words = new Map();
+  for (const { headword, stability } of rows) {
+    const word = String(headword ?? '').toLowerCase();
+    // 原形的大小寫可能不同，合併後仍取最熟的那張。排程穩定度不會是負值。
+    if (word) words.set(word, Math.max(words.get(word) ?? -1, stability ?? -1));
   }
   const { tokens, counts } = readCheck(
-    picked.text,
+    sentence.text,
     { has: (word) => words.has(word), verbOf: () => null },
-    (word) => !best.has(word) ? 'fresh' : best.get(word) >= 21 ? 'mature' : 'seen',
+    (word) => words.get(word) >= 21 ? 'mature' : words.get(word) >= 0 ? 'seen' : 'fresh',
   );
-  return { total: pool.length, index, sentence: { ...picked, tokens, counts } };
+  return { total, index, sentence: { ...sentence, tokens, counts } };
 }
 
 export async function correctCloudReview(config, auth, body, fetchImpl = fetch) {
@@ -372,13 +292,6 @@ async function readCardVersion(config, auth, cardId, fetchImpl) {
     `card_states?card_id=eq.${encodeURIComponent(cardId)}&select=version&limit=1`,
     { token: auth.token, fetchImpl });
   return Number(data?.[0]?.version ?? 0);
-}
-
-async function readCardPayload(config, auth, id, fetchImpl) {
-  const { data } = await restRequest(config,
-    `cards?id=eq.${encodeURIComponent(id)}&select=payload&limit=1`,
-    { token: auth.token, fetchImpl });
-  return data?.[0]?.payload ?? { id };
 }
 
 async function rpc(config, auth, name, body, fetchImpl) {

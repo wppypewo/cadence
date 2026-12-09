@@ -77,6 +77,27 @@ test('真正啟動 HTTP 後，首頁、讀取與寫入路由可用，未知路�
     assert.equal(settings.status, 200);
     assert.equal((await settings.json()).dailyNewLimit, 12);
 
+    const badge = await fetch(`${base}/api/queue-status?levels=B1`);
+    assert.equal(badge.status, 200);
+    assert.deepEqual(await badge.json(), { remaining: { due: 0 } });
+
+    const batch = await (await fetch(`${base}/api/queue`)).json();
+    const review = await fetch(`${base}/api/review`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ cardId: batch.cards[0].id, rating: 3 }),
+    });
+    assert.equal(review.status, 200);
+    const counters = await fetch(`${base}/api/queue-status?kinds=vocab-recall&budget=1`);
+    assert.equal(counters.status, 200);
+    assert.deepEqual(await counters.json(), { remaining: { due: 0 }, newToday: 1, newLimit: 12 });
+    const stats = await (await fetch(`${base}/api/stats`)).json();
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const expected = stats.upcoming.days.find((d) => d.day === tomorrow.toLocaleDateString('sv'))?.count ?? 0;
+    const tomorrowCount = await fetch(`${base}/api/queue-status?day=tomorrow`);
+    assert.equal(tomorrowCount.status, 200);
+    assert.deepEqual(await tomorrowCount.json(), { remaining: { due: expected } });
+
     assert.equal((await fetch(`${base}/api/not-found`)).status, 404);
   } finally {
     await new Promise((resolve) => app.server.close(resolve));

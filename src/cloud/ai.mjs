@@ -8,7 +8,7 @@
 
 import { CloudError } from './supabase.mjs';
 import { generateJson } from './gemini.mjs';
-import { cloudStats } from './analytics.mjs';
+import { cloudProgress } from './analytics.mjs';
 import { weekly } from './learning.mjs';
 
 // ── PE 批改 ────────────────────────────────────────────────────────────
@@ -238,7 +238,7 @@ export async function weeklyBrief(config, auth, env, fetchImpl = fetch) {
   // 先確認 key 有設，沒設就不必去讀一整份統計。
   if (!String(env?.GEMINI_API_KEY ?? '').trim()) throw new CloudError(503, '還沒設定 GEMINI_API_KEY，AI 功能停用中');
   const [stats, matured] = await Promise.all([
-    cloudStats(config, auth, { days: 7, weakest: 10, upcoming: 7 }, fetchImpl),
+    cloudProgress(config, auth, { days: 7, weakest: 10, upcoming: 7 }, fetchImpl),
     weekly(config, auth, fetchImpl),
   ]);
   const digest = weeklyDigest(stats, matured);

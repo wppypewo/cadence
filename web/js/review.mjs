@@ -180,6 +180,21 @@ export function reviewView(root, ctx) {
   // 每次 load 編一個號，只收最後一次的回應。載入中換範圍會再發一次 load，
   // 舊範圍那份如果比較晚回來，不能蓋掉新範圍的卡。
   let loadSeq = 0;
+  let statusSeq = 0;
+
+  async function refreshRemaining() {
+    const batch = loadSeq;
+    const seq = ++statusSeq;
+    const fresh = await ctx.refreshBadge({ budget: true });
+    if (!fresh || seq !== statusSeq || batch !== loadSeq || !frame.isConnected
+      || state.loading || !state.cards.length) return;
+    // 收尾判斷還需要佇列回傳的新卡總數，計數端點只補右上角會顯示的值。
+    state.remaining = {
+      ...state.remaining, ...fresh,
+      remaining: { ...state.remaining.remaining, ...fresh.remaining },
+    };
+    remainEl.textContent = remainText(state.remaining);
+  }
 
   async function load() {
     const seq = ++loadSeq;
@@ -337,7 +352,7 @@ export function reviewView(root, ctx) {
       state.verdict = { ...old, rating, state: changed.state, corrected: true };
       announce(`剛才的評分已改為「${labels[rating]}」`);
       render();
-      ctx.refreshBadge();
+      refreshRemaining();
     } catch (err) {
       if (!err.expired) ctx.toast(`評分沒有改到：${err.message}`, 'bad');
     } finally {
@@ -394,11 +409,7 @@ export function reviewView(root, ctx) {
       // 右上角那行「待複習 n・新卡 x/y」是作答後才會變的，隨佇列一起抓的那份已經過期。
       // 導覽的數字問的是同一支端點，借它回來的結果就地補上，不另外再打一次請求。
       // 只改文字不重畫，避免在使用者正要按「下一張」時把焦點搶走。
-      ctx.refreshBadge().then((fresh) => {
-        if (!fresh) return;
-        state.remaining = fresh;
-        remainEl.textContent = remainText(fresh);
-      });
+      refreshRemaining();
     } catch (err) {
       if (err.status === 409) {
         // 雲端版本鎖：這張卡在別的分頁或裝置剛記過一次。系統自己重抓佇列就好，不叫人重新整理。
@@ -1172,16 +1183,12 @@ function ratingBreakdown(byRating) {
   return { bars, legend };
 }
 
-/** 「明天到期 N 張」。stats 端點比較重，只在收尾畫面打一次。拿不到就整行拿掉。 */
+/** 收尾只需要明天這一天的數字，拿不到就整行拿掉。 */
 function tomorrowLine(ctx) {
   const b = h('b.num', { text: '…' });
   const line = h('p.sum-next', {}, '明天到期　', b, ' 張');
-  api.stats({ ...ctx.scopeQuery(), upcoming: 7, days: 7, weakest: 1 }).then((d) => {
-    const t = new Date();
-    t.setDate(t.getDate() + 1);
-    const day = t.toLocaleDateString('sv');
-    const n = d.upcoming?.days?.find((x) => x.day === day)?.count ?? 0;
-    b.textContent = fmt.format(n);
+  api.queueStatus({ ...ctx.scopeQuery(), day: 'tomorrow' }).then((d) => {
+    b.textContent = fmt.format(d.remaining.due);
   }, () => line.remove());
   return line;
 }

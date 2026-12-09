@@ -4,7 +4,7 @@ import { cloudConfig, CloudError } from './supabase.mjs';
 import { login, register, authenticate, logout, appendCookies } from './session.mjs';
 import { readSettings, saveSettings, backup } from './data.mjs';
 import {
-  cloudSummary, today, queue, reveal, preview, review, checkin, search,
+  bootstrap, cloudSummary, today, queue, queueStatus, reveal, preview, review, checkin, search,
   weekly,
 } from './learning.mjs';
 import {
@@ -45,6 +45,7 @@ export function createCloudHandler({ env = process.env, fetchImpl = fetch } = {}
       const auth = await authenticate(config, req, { fetchImpl, secure });
       appendCookies(res, auth.cookies);
       if (method === 'GET' && path === 'session') return send(res, 200, { user: auth.user });
+      if (method === 'GET' && path === 'bootstrap') return send(res, 200, await bootstrap(config, auth, req.query, fetchImpl));
       if (method === 'GET' && path === 'summary') return send(res, 200, await cloudSummary(config, auth, fetchImpl));
       if (method === 'GET' && path === 'today') return send(res, 200, await today(config, auth, fetchImpl));
       if (method === 'GET' && path === 'outlook') return send(res, 200, await cloudOutlook(config, auth, fetchImpl));
@@ -52,6 +53,7 @@ export function createCloudHandler({ env = process.env, fetchImpl = fetch } = {}
       if (method === 'GET' && path === 'weekly') return send(res, 200, await weekly(config, auth, fetchImpl));
       if (method === 'GET' && path === 'resources') return send(res, 200, await listResources(config, auth, fetchImpl));
       if (method === 'GET' && path === 'queue') return send(res, 200, await queue(config, auth, req.query, fetchImpl));
+      if (method === 'GET' && path === 'queue-status') return send(res, 200, await queueStatus(config, auth, req.query, fetchImpl));
       if (method === 'GET' && path === 'reveal') return send(res, 200, await reveal(config, auth, req.query, fetchImpl));
       if (method === 'GET' && path === 'preview') return send(res, 200, await preview(config, auth, req.query, fetchImpl));
       if (method === 'GET' && path === 'search') return send(res, 200, await search(config, auth, req.query, fetchImpl));

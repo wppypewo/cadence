@@ -104,6 +104,25 @@ export class Api {
     };
   }
 
+  queueStatus(query = {}) {
+    const scope = Api.activeScope(Api.scope(query));
+    const now = new Date();
+    const dueToday = this.store.dueCount(scope, now);
+    let due = dueToday;
+    if (query.day === 'tomorrow') {
+      const tomorrow = new Date(now);
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      due = this.store.dueCount(scope, tomorrow) - dueToday;
+    }
+    const remaining = { due };
+    if (query.budget !== '1') return { remaining };
+    return {
+      remaining,
+      newToday: this.store.newIntroducedToday(),
+      newLimit: this.store.dailyNewLimit,
+    };
+  }
+
   /**
    * 看字回想的答案只在使用者翻面後送出。queue 若連中文釋義一起送，
    * 畫面藏得再好也能在 Network 面板先看到，這種自評就失去意義。

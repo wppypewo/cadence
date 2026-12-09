@@ -42,7 +42,8 @@ async function call(method, path, { query, body } = {}) {
   if (!res.ok) {
     // 登入過期（雲端版）：每一頁各自 toast 後端那句「請重新登入」，畫面上卻沒有登入的入口。
     // 改成在這裡統一講清楚，並廣播給外殼放一顆「重新登入」。登入相關端點自己會處理 401，不廣播。
-    const expired = res.status === 401 && !path.startsWith('/api/auth/') && path !== '/api/session';
+    const expired = res.status === 401 && !path.startsWith('/api/auth/')
+      && path !== '/api/session' && path !== '/api/bootstrap';
     const message = expired
       ? (method === 'GET' ? SESSION_EXPIRED : `${SESSION_EXPIRED}這一筆沒有存到。`)
       : data?.error ?? `HTTP ${res.status}`;
@@ -82,6 +83,7 @@ async function staticDoc(id) {
 
 export const api = {
   session: () => call('GET', '/api/session'),
+  bootstrap: (today) => call('GET', '/api/bootstrap', { query: { today: today ? '1' : undefined } }),
   register: (body) => call('POST', '/api/auth/register', { body }),
   login: (body) => call('POST', '/api/auth/login', { body }),
   logout: () => call('POST', '/api/auth/logout', { body: {} }),
@@ -93,6 +95,7 @@ export const api = {
   resources: () => call('GET', '/api/resources'),
   doc: (id) => (isCloudRuntime() ? staticDoc(id) : call('GET', '/api/doc', { query: { id } })),
   queue: (q) => call('GET', '/api/queue', { query: q }),
+  queueStatus: (q) => call('GET', '/api/queue-status', { query: q }),
   reveal: (id) => call('GET', '/api/reveal', { query: { id } }),
   preview: (id) => call('GET', '/api/preview', { query: { id } }),
   stats: (q) => call('GET', '/api/stats', { query: q }),

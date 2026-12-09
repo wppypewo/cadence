@@ -13,21 +13,44 @@ const LEVELS = ['A2', 'B1', 'B2'];
 const CHECKIN_SKILLS = ['PE', 'CO', 'PO'];
 
 export async function cloudSummary(config, auth, fetchImpl = fetch) {
-  const dash = await dashboard(config, auth, fetchImpl);
-  const meta = await readMeta(config, auth, fetchImpl);
+  const [dash, meta] = await Promise.all([
+    dashboard(config, auth, fetchImpl),
+    readMeta(config, auth, fetchImpl),
+  ]);
   return {
     ...dash.summary,
     byKind: dash.byKind,
     streakDays: dash.streakDays,
+    ...shellSummary(dash),
+    meta,
+  };
+}
+
+export async function bootstrap(config, auth, query, fetchImpl = fetch) {
+  // 設定、側欄與首頁共用同一次總覽，跨過台北午夜時也不會拿到兩天的數字。
+  const dash = await dashboard(config, auth, fetchImpl);
+  const summary = shellSummary(dash);
+  return {
+    summary,
+    today: query?.today === '1' && summary.cloudReady ? todayFromDashboard(dash) : null,
+  };
+}
+
+function shellSummary(dash) {
+  return {
+    totalCards: dash.summary.totalCards,
+    dueNow: dash.summary.dueNow,
     backup: { pendingFacts: null, cloud: true },
     settings: dash.settings,
-    meta,
     cloudReady: dash.summary.totalCards > 0,
   };
 }
 
 export async function today(config, auth, fetchImpl = fetch) {
-  const dash = await dashboard(config, auth, fetchImpl);
+  return todayFromDashboard(await dashboard(config, auth, fetchImpl));
+}
+
+function todayFromDashboard(dash) {
   const value = buildToday({
     byKind: dash.byKind,
     newLimit: dash.settings.dailyNewLimit,
@@ -41,6 +64,20 @@ export async function today(config, auth, fetchImpl = fetch) {
     now: taipeiNoon(dash.day),
   });
   return { ...value, day: dash.day };
+}
+
+export async function queueStatus(config, auth, query, fetchImpl = fetch) {
+  const day = taipeiDay();
+  const tomorrow = query?.day === 'tomorrow';
+  const midnight = dueBefore(day);
+  return rpc(config, auth, 'cadence_queue_status', {
+    p_kinds: listParam(query?.kinds, KINDS),
+    p_levels: listParam(query?.levels, LEVELS),
+    p_due_before: tomorrow ? new Date(Date.parse(midnight) + DAY_MS).toISOString() : midnight,
+    p_due_from: tomorrow ? midnight : null,
+    p_today: day,
+    p_include_budget: query?.budget === '1',
+  }, fetchImpl);
 }
 
 export async function queue(config, auth, query, fetchImpl = fetch) {

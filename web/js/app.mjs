@@ -70,7 +70,6 @@ const THEME_KEY = 'cadence.theme';
 const state = {
   scope: loadScope(),
   settings: { desiredRetention: 0.9, dailyNewLimit: 15, examDate: null },
-  meta: null,
   page: null,
   cleanup: null,
   practiceSkill: 'PE',
@@ -88,6 +87,7 @@ const state = {
 };
 
 const els = { popovers: [] };
+let badgeSeq = 0;
 
 const ctx = {
   get settings() { return state.settings; },
@@ -144,7 +144,7 @@ function syncThemeColor() {
 }
 
 async function boot() {
-  const session = await requireSession();
+  const session = await requireSession({ today: hashPage() === 'today' });
   if (!session) return;
   buildShell();
   // 登入之後才掛：登入畫面上按了也只會拿到 401。
@@ -166,21 +166,22 @@ async function boot() {
   });
 
   try {
-    const s = await api.summary();
+    if (session.startupError) throw session.startupError;
+    const s = session.summary ?? await api.summary();
     state.settings = s.settings;
-    state.meta = s.meta;
     els.meta.textContent = metaLine(s);
     if (isCloudRuntime() && !s.cloudReady) {
       renderCloudWaiting();
       return;
     }
-    // 側欄的數字要跟著篩選範圍走，summary 的 dueNow 是全題庫的，不能直接用。
-    refreshBadge();
+    // 沒有篩選時，總覽已有同一個數字，不必再查一次。
+    if (state.scope.kinds.length || state.scope.levels.length) refreshBadge();
+    else setBadge(s.dueNow);
   } catch (err) {
     // 題庫載不出來時仍然把外殼畫出來，才有地方顯示這個錯誤。
     toast(err.message, 'bad');
   }
-  go(hashPage());
+  go(hashPage(), { initialData: session.today });
 }
 
 /* ── 外殼 ─────────────────────────────────────────────────────── */
@@ -470,7 +471,7 @@ function hashPage() {
   return state.page ?? PAGES[0].id;
 }
 
-function go(id, { force = false } = {}) {
+function go(id, { force = false, initialData = null } = {}) {
   const page = PAGES.find((p) => p.id === id) ?? PAGES[0];
   if (!force && state.page === page.id) return;
   if (location.hash !== `#${page.id}`) location.hash = page.id;
@@ -486,6 +487,8 @@ function go(id, { force = false } = {}) {
   if (page.id !== 'review' && state.kindsOverride) {
     state.kindsOverride = null;
     if (els.scopeNote) updateScopeNote();
+    // 剛才的作答可能影響自己勾選的範圍，離開指定批次時再更新側欄。
+    refreshBadge();
   }
 
   const navId = page.id === 'practice' ? state.practiceFrom : page.id;
@@ -504,7 +507,7 @@ function go(id, { force = false } = {}) {
   clear(els.main);
   // 每個檢視都需要一個頁面主標題；視覺層級由各頁自己的內容承擔，所以只供讀屏與文件大綱使用。
   els.main.append(h('h1.sr', { text: page.label }));
-  state.cleanup = page.view(els.main, ctx) ?? null;
+  state.cleanup = page.view(els.main, ctx, initialData) ?? null;
   els.main.focus({ preventScroll: true });
   window.scrollTo(0, 0);
   // 舊頁已經拆掉，新頁淡入、上移 4px。各頁自己不再做進場，只在資料到了時淡入內容。
@@ -519,11 +522,13 @@ function setFocus(on) {
 
 /* ── 到期數量 ─────────────────────────────────────────────────── */
 
-/** 回傳整包 queue 摘要，讓複習頁的上方計數器共用同一次請求。 */
-async function refreshBadge() {
+/** 複習頁同時讀新卡額度。指定批次的數字只放在複習頁，側欄跟的是自己的篩選。 */
+async function refreshBadge({ budget = false } = {}) {
+  const scope = budget ? scopeQuery() : state.scope;
+  const seq = !budget || state.kindsOverride === null ? ++badgeSeq : null;
   try {
-    const data = await api.queue({ ...scopeQuery(), limit: 1 });
-    setBadge(data.remaining.due);
+    const data = await api.queueStatus({ ...scope, budget: budget ? '1' : undefined });
+    if (seq === badgeSeq) setBadge(data.remaining.due);
     return data;
   } catch {
     // 數字更新不了不值得跳錯誤；下一次作答會再試一次。
@@ -536,7 +541,10 @@ function setBadge(due) {
   if (!entry?.badge) return;
   entry.badge.textContent = due > 999 ? '999+' : due.toLocaleString('zh-Hant');
   entry.badge.hidden = !due;
-  entry.a.setAttribute('aria-label', due ? `複習，${due} 張到期` : '複習');
+  const scoped = state.scope.kinds.length || state.scope.levels.length;
+  const label = due || scoped ? `複習，${scoped ? '篩選後 ' : ''}${due} 張到期` : '複習';
+  entry.a.setAttribute('aria-label', label);
+  entry.a.title = label;
 }
 
 function metaLine(summary) {

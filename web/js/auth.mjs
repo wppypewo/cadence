@@ -2,11 +2,20 @@ import { h, clear } from './dom.mjs';
 import { api } from './net.mjs';
 import { isCloudRuntime } from './runtime.mjs';
 
-export async function requireSession() {
+export async function requireSession({ today } = {}) {
   if (!isCloudRuntime()) return { local: true };
   try {
-    return await api.session();
+    return await api.bootstrap(today);
   } catch (err) {
+    // 題庫查不到時，已登入的使用者仍然可以開啟外殼、看錯誤並重試。
+    if (err.status !== 401) {
+      try {
+        await api.session();
+        return { startupError: err };
+      } catch (sessionError) {
+        err = sessionError;
+      }
+    }
     renderLogin(err.status === 401 ? null : err.message);
     return null;
   }

@@ -48,20 +48,37 @@ export function resolveForm(raw, lex) {
   const verb = lex.verbOf(form);
   if (verb && lex.has(verb)) return { word: verb, via: 'conj' };
 
+  for (const candidate of derivedForms(form)) {
+    if (lex.has(candidate.word)) return candidate;
+  }
+  return null;
+}
+
+function* derivedForms(form) {
   for (const end of INFLECTIONS) {
     if (form.length > end.length + 1 && form.endsWith(end)) {
-      const base = form.slice(0, -end.length);
-      if (lex.has(base)) return { word: base, via: 'form' };
+      yield { word: form.slice(0, -end.length), via: 'form' };
     }
   }
 
   for (let cut = 1; cut <= 5 && form.length - cut >= 3; cut += 1) {
     const stem = form.slice(0, -cut);
     for (const end of VERB_ENDINGS) {
-      if (lex.has(stem + end)) return { word: stem + end, via: 'stem' };
+      yield { word: stem + end, via: 'stem' };
     }
   }
-  return null;
+}
+
+/** 雲端沒有變位表。用同一套規則列出候選，資料庫只需要回傳題庫命中的那幾個字。 */
+export function readingCandidates(sentence) {
+  const candidates = new Set();
+  for (const token of tokenize(sentence)) {
+    if (!token.word) continue;
+    const form = token.text.toLowerCase();
+    candidates.add(form);
+    for (const candidate of derivedForms(form)) candidates.add(candidate.word);
+  }
+  return [...candidates];
 }
 
 /**

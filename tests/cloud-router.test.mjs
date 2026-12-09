@@ -54,6 +54,79 @@ test('未登入不能讀取 summary', async () => {
   assert.equal(fetched, false);
 });
 
+test('雲端啟動沿用登入檢查，首頁只查一次總覽', async () => {
+  const calls = [];
+  const settings = { desiredRetention: 0.9, dailyNewLimit: null, examDate: null, startLevel: null };
+  const handler = createCloudHandler({
+    env: ENV,
+    fetchImpl: async (url) => {
+      if (url.endsWith('/auth/v1/user')) return json({ id: 'user-1', email: 'ricky@example.com' });
+      calls.push(new URL(url).pathname);
+      assert.match(url, /\/rpc\/cadence_dashboard$/);
+      return json({
+        summary: { totalCards: 6, dueNow: 2, todayReviews: 1 },
+        byKind: [{ kind: 'vocab-recall', total: 6, seen: 2, mature: 0, due: 2, fresh: 4 }],
+        newToday: 1, streakDays: 1, checkins: {}, practiceToday: {}, settings,
+      });
+    },
+  });
+  const options = { method: 'GET', path: 'bootstrap', query: { today: '1' } };
+  const denied = await run(handler, options);
+  assert.equal(denied.statusCode, 401);
+  assert.deepEqual(calls, []);
+
+  const headers = { cookie: 'cadence_access=valid-token' };
+  const home = await run(handler, { ...options, headers });
+  assert.equal(home.statusCode, 200);
+  assert.equal(home.json.summary.cloudReady, true);
+  assert.deepEqual(home.json.summary.settings, settings);
+  assert.equal(home.json.today.dueTotal, home.json.summary.dueNow);
+  assert.equal(home.json.today.reviewsToday, 1);
+  assert.deepEqual(calls, ['/rest/v1/rpc/cadence_dashboard']);
+
+  const deepLink = await run(handler, { ...options, query: {}, headers });
+  assert.equal(deepLink.statusCode, 200);
+  assert.equal(deepLink.json.today, null);
+  assert.deepEqual(deepLink.json.summary, home.json.summary);
+});
+
+test('雲端計數傳入篩選與台北日界，分開讀取新卡額度且不呼叫選題', async () => {
+  const inputs = [];
+  const handler = createCloudHandler({
+    env: ENV,
+    fetchImpl: async (url, options) => {
+      if (url.endsWith('/auth/v1/user')) return json({ id: 'user-1', email: 'ricky@example.com' });
+      assert.match(url, /\/rpc\/cadence_queue_status$/);
+      assert.equal(options.headers.authorization, 'Bearer valid-token');
+      const input = JSON.parse(options.body);
+      inputs.push(input);
+      return json(input.p_include_budget
+        ? { remaining: { due: 4 }, newToday: 3, newLimit: null }
+        : { remaining: { due: 4 } });
+    },
+  });
+  const options = { method: 'GET', path: 'queue-status', headers: { cookie: 'cadence_access=valid-token' } };
+  const badge = await run(handler, { ...options, query: { kinds: 'vocab-recall', levels: 'B1' } });
+  assert.equal(badge.statusCode, 200);
+  assert.deepEqual(badge.json, { remaining: { due: 4 } });
+  assert.deepEqual(inputs[0].p_kinds, ['vocab-recall']);
+  assert.deepEqual(inputs[0].p_levels, ['B1']);
+  assert.equal(inputs[0].p_include_budget, false);
+  assert.equal(inputs[0].p_due_from, null);
+  assert.equal(Date.parse(inputs[0].p_due_before) - Date.parse(`${inputs[0].p_today}T00:00:00+08:00`), 86_400_000);
+  const review = await run(handler, { ...options, query: { budget: '1' } });
+  assert.deepEqual(review.json, { remaining: { due: 4 }, newToday: 3, newLimit: null });
+  assert.equal(inputs[1].p_include_budget, true);
+  const tomorrow = await run(handler, { ...options, query: { day: 'tomorrow' } });
+  assert.equal(tomorrow.statusCode, 200);
+  assert.equal(inputs[2].p_include_budget, false);
+  assert.equal(Date.parse(inputs[2].p_due_from) - Date.parse(`${inputs[2].p_today}T00:00:00+08:00`), 86_400_000);
+  assert.equal(Date.parse(inputs[2].p_due_before) - Date.parse(inputs[2].p_due_from), 86_400_000);
+  const invalid = await run(handler, { ...options, query: { levels: 'C2' } });
+  assert.equal(invalid.statusCode, 400);
+  assert.equal(inputs.length, 3);
+});
+
 test('refresh token 失效（Supabase 回 400）時轉成 401 與中文訊息', async () => {
   const res = await run(createCloudHandler({
     env: ENV,
@@ -538,20 +611,19 @@ test('分頁讀取一律帶唯一排序，避免超過 1000 列時翻頁重複�
   const reads = [];
   const fetchImpl = async (url) => {
     if (url.endsWith('/auth/v1/user')) return json({ id: 'user-1', email: 'ricky@example.com' });
-    if (url.includes('/rest/v1/rpc/')) return json({ due_now: 0, new_count: 0, streak: 0 });
     if (url.includes('/rest/v1/user_settings')) return json([]);
     if (url.includes('/rest/v1/')) { reads.push(url); return json([]); }
     throw new Error(`未處理的 URL：${url}`);
   };
   const handler = createCloudHandler({ env: ENV, fetchImpl });
-  for (const path of ['stats', 'sentence']) {
-    const res = await run(handler, { method: 'GET', path, headers: { cookie: 'cadence_access=valid-token' } });
-    assert.equal(res.statusCode, 200, path);
-  }
+  const exam = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+  const forecast = await run(handler, { method: 'GET', path: 'forecast', query: { exam }, headers: { cookie: 'cadence_access=valid-token' } });
+  assert.equal(forecast.statusCode, 200);
   await run(handler, { method: 'GET', path: 'backup', headers: { cookie: 'cadence_access=valid-token' } });
   const unique = { cards: 'id.asc', card_states: 'card_id.asc' };
   const paged = reads.filter((url) => /\/rest\/v1\/(cards|card_states|review_events|practice_events|checkin_events)\?/.test(url));
-  assert.ok(paged.length >= 8);
+  assert.deepEqual(new Set(paged.map((url) => url.match(/\/rest\/v1\/(\w+)\?/)[1])),
+    new Set(['cards', 'card_states', 'review_events', 'checkin_events', 'practice_events']));
   for (const url of paged) {
     const table = url.match(/\/rest\/v1\/(\w+)\?/)[1];
     const order = new URL(url).searchParams.get('order');
@@ -561,21 +633,91 @@ test('分頁讀取一律帶唯一排序，避免超過 1000 列時翻頁重複�
   }
 });
 
-test('每日一句：缺 headword 的單字卡不會讓整頁 500', async () => {
-  const fetchImpl = async (url) => {
+test('進度只查彙總、練習及紀錄大小，保留弱點顯示與原來的大小口徑', async () => {
+  const reviewPayload = { answered: '不\t懂 é', rating: 1 };
+  const requests = [];
+  const fetchImpl = async (url, options) => {
     if (url.endsWith('/auth/v1/user')) return json({ id: 'user-1', email: 'ricky@example.com' });
-    if (url.includes('kind=in.(pick,rw)')) {
-      return json([{ id: 'p1', kind: 'pick', payload: { front: { prompt: 'Le chat dort.' } } }]);
+    const parsed = new URL(url);
+    requests.push(parsed.pathname.split('/').at(-1));
+    if (url.endsWith('/rpc/cadence_progress')) {
+      const input = JSON.parse(options.body);
+      assert.deepEqual(input.p_kinds, ['vocab-recall']);
+      assert.deepEqual(input.p_levels, ['B1']);
+      assert.equal(input.p_weakest_limit, 2);
+      return json({
+        summary: { totalReviews: 4, todayCorrect: 2, streakDays: 5 },
+        byKind: [], daily: [], upcoming: { backlog: 0, days: [] },
+        weakest: [{ lapses: 1, lastReason: 'wrong', card: { answer: 'école', accept: ['école'], tags: [], front: { word: 'école' } } }],
+        errorProfile: [{ reason: 'accent', count: 1 }, { reason: 'wrong', count: 2 }],
+      });
     }
-    if (url.includes('kind=eq.vocab-recall')) return json([{ id: 'v1', headword: null }, { id: 'v2', headword: 'Chat' }]);
-    if (url.includes('/rest/v1/card_states?')) return json([{ card_id: 'v1', stability: 30 }, { card_id: 'v2', stability: 30 }]);
+    if (parsed.pathname.endsWith('/review_events')) {
+      assert.equal(parsed.searchParams.get('select'), 'payload');
+      assert.equal(parsed.searchParams.get('order'), 'at.asc,event_id.asc');
+      return json([{ payload: reviewPayload }]);
+    }
+    if (parsed.pathname.endsWith('/practice_events')) return json([]);
     throw new Error(`未處理的 URL：${url}`);
   };
   const res = await run(createCloudHandler({ env: ENV, fetchImpl }), {
-    method: 'GET', path: 'sentence', headers: { cookie: 'cadence_access=valid-token' },
+    method: 'GET', path: 'stats', query: { kinds: 'vocab-recall', levels: 'B1', weakest: '2' },
+    headers: { cookie: 'cadence_access=valid-token' },
   });
   assert.equal(res.statusCode, 200);
-  assert.equal(res.json.total, 1);
+  assert.deepEqual(requests.sort(), ['cadence_progress', 'practice_events', 'review_events']);
+  assert.deepEqual(res.json.scope, { kinds: ['vocab-recall'], levels: ['B1'], active: true });
+  assert.deepEqual(res.json.journal, { exists: true, bytes: Buffer.byteLength(JSON.stringify(reviewPayload)) + 1, lines: 1 });
+  assert.deepEqual(res.json.weakest[0].card, { answer: 'école', front: { word: 'école' } });
+  assert.equal(res.json.errorProfile[0].reason, 'wrong');
+});
+
+test('每日一句只查選中的句子和候選原形，保留重音與詞性的熟悉度', async () => {
+  const requests = [];
+  const fetchImpl = async (url, options) => {
+    if (url.endsWith('/auth/v1/user')) return json({ id: 'user-1', email: 'ricky@example.com' });
+    requests.push(new URL(url).pathname.split('/').at(-1));
+    if (url.endsWith('/rpc/cadence_sentence_pick')) {
+      assert.deepEqual(JSON.parse(options.body), { p_index: '-1' });
+      return json({ total: 2, index: 1, sentence: { id: 'p1', kind: 'pick', text: 'Les chats détestent l’école.', src: null } });
+    }
+    if (url.endsWith('/rpc/cadence_sentence_words')) {
+      const { p_words: candidates } = JSON.parse(options.body);
+      assert.ok(candidates.includes('chats') && candidates.includes('chat') && candidates.includes('école'));
+      assert.equal(candidates.includes('ecole'), false);
+      return json([
+        { headword: null, stability: 30 },
+        { headword: 'Chat', stability: 30 },
+        { headword: 'chat', stability: null },
+        { headword: 'école', stability: 2 },
+      ]);
+    }
+    throw new Error(`未處理的 URL：${url}`);
+  };
+  const res = await run(createCloudHandler({ env: ENV, fetchImpl }), {
+    method: 'GET', path: 'sentence', query: { i: '-1' }, headers: { cookie: 'cadence_access=valid-token' },
+  });
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(requests, ['cadence_sentence_pick', 'cadence_sentence_words']);
+  assert.equal(res.json.index, 1);
+  assert.deepEqual(res.json.sentence.counts, { inBank: 2, seen: 2, mature: 1, outside: 3 });
+  assert.equal(res.json.sentence.tokens.map((token) => token.text).join(''), 'Les chats détestent l’école.');
+});
+
+test('每日一句沒有題庫時沿用空結果，有題庫才回報無效索引', async () => {
+  for (const total of [0, 1]) {
+    const handler = createCloudHandler({ env: ENV, fetchImpl: async (url, options) => {
+      if (url.endsWith('/auth/v1/user')) return json({ id: 'user-1', email: 'ricky@example.com' });
+      assert.match(url, /\/rpc\/cadence_sentence_pick$/);
+      assert.deepEqual(JSON.parse(options.body), { p_index: null });
+      return json({ total, index: null, sentence: null });
+    } });
+    const res = await run(handler, {
+      method: 'GET', path: 'sentence', query: { i: 'x' }, headers: { cookie: 'cadence_access=valid-token' },
+    });
+    assert.equal(res.statusCode, total ? 400 : 200);
+    assert.deepEqual(res.json, total ? { error: 'i 需要是整數' } : { total: 0, sentence: null });
+  }
 });
 
 test('同一張卡的作答撞到版本鎖（PT409）時回 409，不是 502', async () => {

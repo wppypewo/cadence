@@ -43,19 +43,18 @@ function rangeZh(from, to) {
 }
 const ROMAN_MONTH = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
 
-export function todayView(root, ctx) {
+export function todayView(root, ctx, initialData = null) {
   const box = h('div.today');
   root.append(box);
   box.append(skeleton());
 
   let dead = false;
-  load();
+  load(initialData);
   return () => { dead = true; motion.killWithin(box); };
 
-  async function load() {
-    let data;
+  async function load(data = null) {
     try {
-      data = await api.today();
+      data ??= await api.today();
     } catch (err) {
       if (dead) return;
       clear(box).append(h('div.errorbox', {},

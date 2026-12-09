@@ -11,7 +11,7 @@
 
 import { CloudError } from './supabase.mjs';
 import { generateChat } from './gemini.mjs';
-import { cloudStats } from './analytics.mjs';
+import { cloudProgress } from './analytics.mjs';
 import { weekly } from './learning.mjs';
 import { weeklyDigest, PE_CRITERIA } from './ai.mjs';
 
@@ -144,14 +144,14 @@ async function systemFor(mode, context, config, auth, fetchImpl) {
     return { system: roleplaySystem(scenario), thinking: 'low' };
   }
   if (mode === 'quiz') {
-    const stats = await cloudStats(config, auth, { days: 30, weakest: 15, upcoming: 7 }, fetchImpl);
+    const stats = await cloudProgress(config, auth, { days: 30, weakest: 15, upcoming: 7 }, fetchImpl);
     const material = quizMaterial(stats);
     if (material.cards.length === 0) throw new CloudError(409, '還沒有答錯過的卡，先複習幾天再來出題');
     return { system: `${QUIZ_SYSTEM}\n\n${dataBlock(material)}`, thinking: 'medium' };
   }
   // weekly 與 free 用同一份 7 天摘要；weekly 多帶畫面上那份回顧，追問才知道「上面說的」是哪幾句。
   const [stats, matured] = await Promise.all([
-    cloudStats(config, auth, { days: 7, weakest: 10, upcoming: 7 }, fetchImpl),
+    cloudProgress(config, auth, { days: 7, weakest: 10, upcoming: 7 }, fetchImpl),
     weekly(config, auth, fetchImpl),
   ]);
   const data = { digest: weeklyDigest(stats, matured) };

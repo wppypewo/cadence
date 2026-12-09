@@ -115,6 +115,8 @@ async function handleApi(api, req, res, url) {
       return send(res, 200, await api.doc(q));
     case 'GET /api/queue':
       return send(res, 200, api.queue(q));
+    case 'GET /api/queue-status':
+      return send(res, 200, api.queueStatus(q));
     case 'GET /api/reveal':
       return send(res, 200, api.reveal(q));
     case 'GET /api/preview':

@@ -37,7 +37,7 @@ fail() {
 # rev-parse 也會成功，接著就會 commit 進那個不相干的 repo。
 DATA_TOP="$(git -C "$DATA_REPO" rev-parse --show-toplevel 2>/dev/null)" || DATA_TOP=""
 [ -n "$DATA_TOP" ] && [ "$(cd "$DATA_TOP" && pwd -P)" = "$(cd "$DATA_REPO" && pwd -P)" ] \
-  || fail "找不到 cadence-data：$DATA_REPO（設 CADENCE_DATA_REPO 指定位置）"
+  || fail "找不到 cadence-data：${DATA_REPO}（設 CADENCE_DATA_REPO 指定位置）"
 DATA_REPO="$(cd "$DATA_REPO" && pwd)"
 cd "$DATA_REPO" || fail "進不去 cadence-data：$DATA_REPO"
 

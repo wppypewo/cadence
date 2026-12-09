@@ -31,17 +31,24 @@ function chatReply(text, { finishReason = 'STOP', signature = 'c2lnLTE=' } = {})
 // 一個 fetch 假件：Gemini 照 reply 回，Supabase 一律回空資料（空資料庫）。
 function fakeFetch(reply = () => chatReply('Bonjour !')) {
   const sent = [];
+  const reads = [];
   const fetchImpl = async (url, options) => {
     if (url.includes('generativelanguage.googleapis.com')) {
       sent.push(JSON.parse(options.body));
       return reply();
     }
     if (url.endsWith('/auth/v1/user')) return json({ id: 'user-1', email: 'ricky@example.com' });
-    if (url.includes('/rest/v1/rpc/')) return json({ summary: {}, byKind: [], streakDays: 0 });
-    if (url.includes('/rest/v1/')) return json([], { headers: { 'content-range': '0-0/0' } });
+    if (url.includes('/rest/v1/')) {
+      reads.push(new URL(url).pathname.split('/').at(-1));
+      if (url.endsWith('/rpc/cadence_progress')) {
+        return json({ summary: { streakDays: 0 }, byKind: [], daily: [],
+          upcoming: { backlog: 0, days: [] }, weakest: [], errorProfile: [] });
+      }
+      return json([], { headers: { 'content-range': '0-0/0' } });
+    }
     throw new Error(`未處理的 URL：${url}`);
   };
-  return { fetchImpl, sent };
+  return { fetchImpl, sent, reads };
 }
 
 // ── gemini.mjs 的對話版 ─────────────────────────────────────────────
@@ -198,13 +205,15 @@ test('出題材料只留答題欄位，例句與英文釋義不送', () => {
 // ── 路由 ────────────────────────────────────────────────────────────
 
 test('隨時對話經路由回覆，系統提示帶伺服器算的 7 天摘要', async () => {
-  const { fetchImpl, sent } = fakeFetch(() => chatReply('這週你答了 0 題。'));
+  const { fetchImpl, sent, reads } = fakeFetch(() => chatReply('這週你答了 0 題。'));
   const res = await run(createCloudHandler({ env: KEYED, fetchImpl }), {
     method: 'POST', path: 'ai/chat', headers: SAME_ORIGIN,
     body: { mode: 'free', messages: [{ role: 'user', text: '我這週表現如何？' }], context: { digest: { reviews: 999 } } },
   });
   assert.equal(res.statusCode, 200);
   assert.equal(res.json.reply, '這週你答了 0 題。');
+  assert.ok(reads.includes('cadence_progress'));
+  assert.equal(reads.includes('review_events'), false);
   const system = sent[0].systemInstruction.parts[0].text;
   assert.match(system, /"digest":\{"period"/);
   // 前端塞進 context 的數字不會被採用。

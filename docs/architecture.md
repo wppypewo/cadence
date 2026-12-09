@@ -108,17 +108,19 @@ web/
 | 方法 | 路徑 | 用途 |
 |---|---|---|
 | GET | `/api/summary` | 卡數、到期數、連續天數 |
+| GET | `/api/bootstrap` | 雲端登入後的設定與側欄資訊；`today=1` 時同一次總覽也提供首頁 |
 | GET | `/api/today` | DELF 四科的當日任務。**不吃參數**，免得被側欄的題型篩選改掉意思 |
 | GET | `/api/doc` | 讀 `study/` 底下的文件。`id` 只認白名單的三個代號，不接受路徑 |
 | GET | `/api/queue` | 今天的複習佇列 |
+| GET | `/api/queue-status` | 目前範圍的到期數；`budget=1` 時加上今天新學的張數與額度，`day=tomorrow` 時只數明天 |
 | GET | `/api/reveal` | 使用者翻面後才取回看字回想題的釋義 |
 | GET | `/api/preview` | 名詞化與改寫整句的新卡第一次出現時先看解答。只讀，學過的卡回 400 |
-| GET | `/api/stats` | 進度頁「現況」分頁的全部資料 |
+| GET | `/api/stats` | 進度頁「現況」分頁的全部資料。雲端由 `cadence_progress` 彙總，仍逐頁讀紀錄 payload 以維持 JSONL 大小的口徑 |
 | GET | `/api/forecast` | 考前推演 |
 | GET | `/api/search` | 查字 |
 | GET | `/api/verb/:word` | 完整變位表 |
 | GET | `/api/outlook` | 今天頁的推演句：照最近 7 天的平均題數推到考試那天記得幾張，另算完全停下來的對照。沒設考試日期回 `{examDate: null}` |
-| GET | `/api/sentence` | 今天頁「這句你認得幾個字」。預設依日期固定一句，`i` 指定第幾句；改寫題的句子要那張卡答過才放進來，免得先看到解答 |
+| GET | `/api/sentence` | 今天頁「這句你認得幾個字」。預設依日期固定一句，`i` 指定第幾句；改寫題的句子要那張卡答過才放進來，免得先看到解答。雲端只讀選中的句子與其中可能命中的詞形 |
 | GET | `/api/weekly` | 最近 7 天第一次跨過穩定度 21 天的卡 |
 | GET | `/api/settings` | 讀設定 |
 | GET | `/api/resources` | 讀啟用中的 B1／B2 外部資源索引 |
