@@ -73,7 +73,7 @@ FSRS tracks three values per card: **S** (stability, the number of days for reca
 
 ### How new cards are introduced
 
-Due cards always come first; new cards fill whatever room is left. New cards are taken **round-robin by card type**, most frequent first within each type.
+In the cloud version each batch of 20 keeps up to 5 slots for new cards (within the daily new-card limit) and gives the rest to due cards; when there are fewer due cards, new cards fill the batch. Due cards are drawn at random from everything that is due, and the whole batch is shuffled so new cards are mixed in, so opening the app no longer shows the same cards every time (changed 2026-12-20, see `supabase/migrations/20261220000000_cadence_queue_mix_shuffle.sql`; local mode still serves due cards first and fills with new ones). New cards are taken **round-robin by card type**, most frequent first within each type.
 Frequencies are not compared across types because the three hand-written types (connector mood, pick the connector, sentence rewrite) have no frequency at all (all zero). Compared directly, those 213 cards would rank below 12,000 others, and at 15 new cards a day they would take over two years to appear, well after the exam.
 
 Conjugation is the exception: instead of following frequency, it **rotates verbs, one tense (six forms) at a time**:
