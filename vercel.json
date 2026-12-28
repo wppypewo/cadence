@@ -4,6 +4,7 @@
   "buildCommand": "npm run build:web",
   "outputDirectory": "dist",
   "regions": ["hnd1"],
+  "crons": [{ "path": "/api/keepalive", "schedule": "23 1 * * *" }],
   "rewrites": [
     { "source": "/api/:path*", "destination": "/api/router?path=:path*" }
   ],

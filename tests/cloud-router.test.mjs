@@ -43,6 +43,28 @@ test('雲端登入只把 token 放進 HttpOnly Cookie', async () => {
   assert.match(calls[0].url, /\/auth\/v1\/token\?grant_type=password$/);
 });
 
+test('每日排程不用登入就會查資料庫，且不帶任何使用者 token', async () => {
+  const calls = [];
+  const res = await run(createCloudHandler({
+    env: ENV,
+    fetchImpl: async (url, options) => { calls.push({ url, options }); return json('2026-12-28T01:23:00+00:00'); },
+  }), { method: 'GET', path: 'keepalive' });
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json.ok, true);
+  assert.equal(calls.length, 5);
+  for (const call of calls) {
+    assert.equal(call.url, 'https://example.supabase.co/rest/v1/rpc/cadence_keepalive');
+    assert.deepEqual(call.options.headers, { apikey: ENV.SUPABASE_PUBLISHABLE_KEY });
+  }
+});
+
+test('每日排程查不到資料庫時回 502，不會假裝成功', async () => {
+  const res = await run(createCloudHandler({
+    env: ENV, fetchImpl: async () => json({ message: 'paused' }, { status: 540 }),
+  }), { method: 'GET', path: 'keepalive' });
+  assert.equal(res.statusCode, 502);
+});
+
 test('未登入不能讀取 summary', async () => {
   let fetched = false;
   const res = await run(createCloudHandler({

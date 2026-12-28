@@ -115,6 +115,8 @@ Trade-off: a token that was signed out or revoked still passes the function unti
 
 Since 2026-10-23 `cadence_record_review` has a version lock: `card_states.version` counts reviews per card, and the RPC only updates when the stored version equals the submitted value minus one; otherwise it rolls back and returns 409. A double-clicked submit or two tabs answering the same card no longer overwrite each other and undercount reviews. Deploy the code first, then run `supabase/migrations/20261023000000_record_review_version_lock.sql` (corrections sent by the old client would be rejected by the new lock).
 
+Supabase pauses free projects that see too few database requests in a week. Since 2026-12-28 a daily Vercel Cron (`crons` in `vercel.json`) calls `/api/keepalive`, which runs `cadence_keepalive()` five times; the function only returns the database time and touches no table. Supabase says a few requests a day is *typically* enough, so this is not a guarantee. A paused project can be resumed from the dashboard within a year.
+
 ```bash
 # Apply supabase/migrations/*.sql in filename order: tables, RLS, query functions and the B2 resource index.
 # Then set these in Vercel:
