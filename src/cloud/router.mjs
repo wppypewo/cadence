@@ -14,6 +14,7 @@ import { savePractice, saveMock } from './practice.mjs';
 import { listResources } from './resources.mjs';
 import { peFeedback, weeklyBrief } from './ai.mjs';
 import { aiChat, CHAT_MAX_BODY } from './chat.mjs';
+import { keepalive } from './keepalive.mjs';
 
 const MAX_BODY = 64 * 1024;
 
@@ -27,6 +28,8 @@ export function createCloudHandler({ env = process.env, fetchImpl = fetch } = {}
       const secure = requestIsSecure(req);
 
       if (method === 'GET' && path === 'health') return send(res, 200, { ok: true, mode: 'cloud' });
+      // Vercel Cron 不帶登入狀態；這支只回資料庫時間，不碰任何資料表。
+      if (method === 'GET' && path === 'keepalive') return send(res, 200, await keepalive(config, fetchImpl));
       if (method === 'POST' && path === 'auth/register') {
         const result = await register(config, await readBody(req), { fetchImpl, secure });
         appendCookies(res, result.cookies);

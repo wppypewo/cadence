@@ -132,6 +132,10 @@ version 等於傳入值減一時更新，否則整筆撤回並回 409。同一�
 第二筆不會再蓋掉第一筆、讓複習次數少算。部署順序是先部署程式、再跑
 `supabase/migrations/20261023000000_record_review_version_lock.sql`（舊版評分更正送的 version 會被新鎖擋下）。
 
+Supabase 免費專案一週內資料庫請求太少會被暫停。2026-12-28 起由 Vercel Cron（`vercel.json` 的 `crons`）每天打一次
+`/api/keepalive`，連續執行五次 `cadence_keepalive()`；這支函式只回資料庫時間，不碰任何資料表。官方說每天幾次請求「通常」就夠，
+不是保證。真的被暫停時，一年內可以從後台恢復。
+
 ```bash
 # 依檔名順序套用 supabase/migrations/*.sql，建立表、RLS、查詢函式與 B2 資源索引。
 # 接著在 Vercel 設定：
